@@ -84,6 +84,10 @@ Once installed, there are two ways to run the game:
    exiting the game or switching away from it. However it is not 100%
    bulletproof, depending on the exact environment.
 
+   If you need to keep the game easy to switch away from (debugging for example),
+   start with `--no-grab`. That disables keyboard and mouse grabbing, so
+   shortcuts such as Alt-Tab continue to work.
+
    This way is easier, but potentially more risky. Take care when leaving your
    child unattended with the game.
 

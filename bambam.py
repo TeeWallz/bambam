@@ -198,6 +198,8 @@ class Bambam:
         self._image_policies = dict()
 
         self._event_count = self._random.randint(0, 2 * self._HUE_SPACE - 1)
+        self.debounce_time = 0.1     
+        self._last_event_time = time.time() - 0.1
 
     def _add_image_policy(self, name, policy):
         self._image_policies[name] = policy
@@ -367,7 +369,7 @@ class Bambam:
             self.screen.blit(caption_label, caption_rect)
         pygame.display.flip()
 
-    def _prepare_welcome_message(self, dedicated_session):
+    def _prepare_welcome_message(self, dedicated_session, input_grabbed):
         left_message_margin = 75
         header_font = pygame.font.SysFont(None, 56)
         header_text = _("Please read the following important information!")
@@ -416,9 +418,15 @@ class Bambam:
             # TRANSLATORS: "this" means the word quit from the preceding message, in this context.
             texts.append(_("This command is mentioned in the upper left-hand corner of the window."))
         texts.append("")
-        texts.append(_(
-            "The game tries to grab the keyboard and mouse pointer focus, "
-            "to keep your child from causing damage to your files."))
+        if input_grabbed:
+            texts.append(_(
+                "The game tries to grab the keyboard and mouse pointer focus, "
+                "to keep your child from causing damage to your files."))
+        else:
+            texts.append(_(
+                "The game is running without grabbing the keyboard and mouse pointer focus. "
+                "This makes it possible to switch away from it using your normal desktop shortcuts."
+            ))
         if dedicated_session:
             texts.append(_(
                 "The game is now running in a dedicated login session, which provides some additional safety. "
@@ -573,6 +581,8 @@ class Bambam:
                             help=_('Start muted.'))
         parser.add_argument('--sticky-mouse', action='store_true',
                             help=_('Start with sticky mouse buttons enabled.'))
+        parser.add_argument('--no-grab', action='store_true',
+                    help=_('Do not grab keyboard or mouse focus, allowing window switching shortcuts such as Alt-Tab.'))
         parser.add_argument('--wayland-ok', action='store_true',
                             help=_('Do not prevent running under Wayland.'))
         parser.add_argument('--in-dedicated-session', action='store_true',
@@ -592,19 +602,21 @@ class Bambam:
         self._load_resources(args)
         self._prepare_screen(args)
 
-        pygame.event.set_grab(True)
-        if hasattr(pygame.event, 'set_keyboard_grab'):
-            pygame.event.set_keyboard_grab(True)
+        input_grabbed = not args.no_grab
+        if input_grabbed:
+            pygame.event.set_grab(True)
+            if hasattr(pygame.event, 'set_keyboard_grab'):
+                pygame.event.set_keyboard_grab(True)
 
         clock = pygame.time.Clock()
         if args.in_dedicated_session:
-            self._prepare_welcome_message(dedicated_session=True)
+            self._prepare_welcome_message(dedicated_session=True, input_grabbed=input_grabbed)
         elif not args.wayland_ok and (os.getenv('WAYLAND_DISPLAY') or os.getenv('XDG_SESSION_TYPE') == 'wayland'):
             self._prepare_wayland_warning()
             poll_for_any_key_press(clock)
             sys.exit(1)
         else:
-            self._prepare_welcome_message(dedicated_session=False)
+            self._prepare_welcome_message(dedicated_session=False, input_grabbed=input_grabbed)
         poll_for_any_key_press(clock)
         self.screen.blit(self.background, (0, 0))
         _show_mouse()
@@ -616,10 +628,20 @@ class Bambam:
         while True:
             clock.tick(60)
             for event in pygame.event.get():
+                if _is_scroll_wheel_button_event(event):
+                    continue
+
+                if time.time() - self._last_event_time < self.debounce_time:
+                    continue
+                    
                 if event.type == QUIT:
                     sys.exit(0)
 
                 elif event.type == KEYDOWN or event.type == pygame.JOYBUTTONDOWN:
+                    self._bump_event_count()
+                    self.process_keypress(event)
+
+                elif event.type == pygame.MOUSEWHEEL:
                     self._bump_event_count()
                     self.process_keypress(event)
 
@@ -645,6 +667,7 @@ class Bambam:
 
     def _bump_event_count(self):
         self._event_count = (self._event_count + 1) % (self._HUE_SPACE * 2)
+        self._last_event_time = time.time()
 
 
 def _map_and_select(event, mapper, policies):
@@ -665,6 +688,10 @@ def _show_mouse():
     pygame.mouse.set_visible(False)
     pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND)
     pygame.mouse.set_visible(True)
+
+
+def _is_scroll_wheel_button_event(event):
+    return event.type in [MOUSEBUTTONDOWN, MOUSEBUTTONUP] and getattr(event, 'button', None) in [4, 5]
 
 
 class CollectionPolicyBase:
